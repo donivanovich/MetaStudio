@@ -52,6 +52,8 @@ export function HeaderBar({
       >
         <Link2 className="size-4 shrink-0 text-muted-foreground" />
         <input
+          id="source-url"
+          name="sourceUrl"
           type="url"
           value={url}
           onChange={(e) => onUrlChange(e.target.value)}

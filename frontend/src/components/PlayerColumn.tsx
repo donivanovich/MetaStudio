@@ -184,6 +184,8 @@ export function PlayerColumn({
       {/* Progress Scrubber */}
       <div className="mt-5">
         <input
+          id="preview-progress"
+          name="previewProgress"
           type="range"
           min={0}
           max={displayDuration || 100}

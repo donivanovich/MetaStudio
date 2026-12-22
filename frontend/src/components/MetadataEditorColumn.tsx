@@ -290,6 +290,7 @@ export function MetadataEditorColumn({
           </div>
           <input
             id="meta-title"
+            name="title"
             type="text"
             value={track.title}
             onChange={(e) => onTitleChange(e.target.value)}
@@ -314,6 +315,7 @@ export function MetadataEditorColumn({
           </div>
           <input
             id="meta-artists"
+            name="artists"
             type="text"
             value={track.artists_display}
             onChange={(e) => onArtistsTextChange(e.target.value)}
@@ -342,6 +344,7 @@ export function MetadataEditorColumn({
           </div>
           <input
             id="meta-album"
+            name="album"
             type="text"
             value={track.album}
             onChange={(e) => onAlbumChange(e.target.value)}
@@ -478,6 +481,8 @@ export function MetadataEditorColumn({
 
             <div className="flex items-center gap-1.5 border-t border-border pt-2.5">
               <select
+                id="new-tag-category"
+                name="newTagCategory"
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value as "mood" | "language")}
                 className="rounded-lg border border-input bg-card px-2 py-1 text-xs text-foreground focus:outline-none"
@@ -487,11 +492,14 @@ export function MetadataEditorColumn({
                 <option value="language">Idioma</option>
               </select>
               <input
+                id="new-tag-name"
+                name="newTagName"
                 type="text"
                 value={newTagName}
                 onChange={(e) => setNewTagName(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleCreate())}
                 placeholder="Nueva etiqueta"
+                aria-label="Nombre de la nueva etiqueta"
                 className="min-w-0 flex-1 rounded-lg border border-input bg-card px-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
               />
               <button

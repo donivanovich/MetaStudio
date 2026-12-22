@@ -30,6 +30,29 @@ class DownloadServiceError(RuntimeError):
     """Raised when yt-dlp extraction or audio download fails."""
 
 
+class YouTubeAuthRequiredError(DownloadServiceError):
+    """Raised when YouTube requires cookie authentication (Sign in to confirm you're not a bot)."""
+
+
+def _is_youtube_auth_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return (
+        "confirm you're not a bot" in msg
+        or "confirm you\u2019re not a bot" in msg
+        or "use --cookies-from-browser or --cookies" in msg
+    )
+
+
+def _format_ytdlp_error(prefix: str, exc: Exception) -> DownloadServiceError:
+    if _is_youtube_auth_error(exc):
+        return YouTubeAuthRequiredError(
+            "YouTube requiere autenticación con cookies desde este servidor "
+            "(«Sign in to confirm you're not a bot»). Configura YTDLP_COOKIES_FILE en .env "
+            "con un archivo cookies.txt exportado desde tu navegador y reinicia el backend."
+        )
+    return DownloadServiceError(f"{prefix}: {exc}")
+
+
 @dataclass
 class ExtractedEntry:
     """Lightweight representation of a single track entry from yt-dlp."""
@@ -246,6 +269,13 @@ class YtDlpService:
     def get_version(self) -> str:
         return getattr(yt_dlp.version, "__version__", "unknown")
 
+    @staticmethod
+    def _apply_auth_opts(ydl_opts: dict[str, Any]) -> None:
+        """Attach user-provided cookies.txt when YTDLP_COOKIES_FILE is configured."""
+        cookies_path = get_settings().ytdlp_cookies_path
+        if cookies_path is not None:
+            ydl_opts["cookiefile"] = str(cookies_path)
+
     def extract_url(self, url: str) -> ExtractionSummary:
         """Analyze a URL using `extract_flat="in_playlist"` without downloading audio."""
         ydl_opts: dict[str, Any] = {
@@ -256,11 +286,12 @@ class YtDlpService:
             "ignoreerrors": True,
             "socket_timeout": 20,
         }
+        self._apply_auth_opts(ydl_opts)
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
         except Exception as exc:
-            raise DownloadServiceError(f"Error extrayendo información de la URL: {exc}") from exc
+            raise _format_ytdlp_error("Error extrayendo información de la URL", exc) from exc
 
         if not info or not isinstance(info, dict):
             raise DownloadServiceError(
@@ -302,11 +333,12 @@ class YtDlpService:
             "noplaylist": True,
             "socket_timeout": 20,
         }
+        self._apply_auth_opts(ydl_opts)
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
         except Exception as exc:
-            raise DownloadServiceError(f"Error obteniendo detalles de la canción: {exc}") from exc
+            raise _format_ytdlp_error("Error obteniendo detalles de la canción", exc) from exc
 
         if not info or not isinstance(info, dict):
             raise DownloadServiceError("No se pudieron obtener los detalles de la canción.")
@@ -362,13 +394,17 @@ class YtDlpService:
             "socket_timeout": 30,
             "retries": 2,
         }
+        self._apply_auth_opts(ydl_opts)
+        if settings.ytdlp_sleep_interval > 0:
+            ydl_opts["sleep_interval"] = settings.ytdlp_sleep_interval
+            ydl_opts["max_sleep_interval"] = settings.ytdlp_sleep_interval + 1.5
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([url])
         except Exception as exc:
             self._cleanup_partials(output_dir, file_stem)
-            raise DownloadServiceError(f"Error descargando el audio: {exc}") from exc
+            raise _format_ytdlp_error("Error descargando el audio", exc) from exc
 
         if not expected_mp3.is_file():
             self._cleanup_partials(output_dir, file_stem)

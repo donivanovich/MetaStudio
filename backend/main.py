@@ -135,6 +135,7 @@ def create_app() -> FastAPI:
                 "error": status.error,
             },
             "yt_dlp_version": ytdlp_service.get_version(),
+            "yt_dlp_cookies_configured": settings.ytdlp_cookies_path is not None,
             "providers": {
                 "musicbrainz": True,
                 "deezer": True,

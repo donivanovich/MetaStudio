@@ -33,7 +33,9 @@ Variables principales en `.env`:
 | `CORS_ORIGINS` | Orígenes permitidos (`https://metastudio.donivanovich.dev,http://localhost:3200,http://localhost:5173`) | No |
 | `FFMPEG_PATH` | Ruta explícita al binario `ffmpeg` (vacío = autodetección; en Docker siempre vacío) | No |
 | `AUDIO_MP3_BITRATE` | Bitrate MP3 en kbps (`192`, `256`, `320`) | No |
-| `PLAYLIST_DOWNLOAD_CONCURRENCY` | Concurrencia controlada para playlists (`1`–`5`, por defecto `2`) | No |
+| `PLAYLIST_DOWNLOAD_CONCURRENCY` | Concurrencia controlada para playlists (`1`–`5`, por defecto `2`; usa `1` en playlists largas) | No |
+| `YTDLP_COOKIES_FILE` | Ruta a un archivo `cookies.txt` en formato Netscape para autenticación oficial de `yt-dlp` con YouTube (en Docker: `/app/backend/data/cookies.txt`) | Opcional |
+| `YTDLP_SLEEP_INTERVAL` | Pausa mínima en segundos entre descargas de pistas (`1.5` por defecto) para reducir bloqueos en playlists grandes | No |
 | `MUSICBRAINZ_USER_AGENT` | User-Agent requerido por la API de MusicBrainz | No |
 | `DISCOGS_TOKEN` | Personal Access Token de [Discogs Developers](https://www.discogs.com/settings/developers) | Opcional |
 | `VITE_API_BASE_URL` | URL base del backend cuando frontend y backend se despliegan por separado | No (en dev Vite usa proxy; en Docker Nginx usa proxy) |
@@ -128,5 +130,6 @@ npm --prefix frontend run build
 
 - **`FFmpeg no encontrado`**: Comprueba `GET /api/v1/health`. Instala FFmpeg globalmente o reinstala `imageio-ffmpeg` dentro de `backend\.venv`.
 - **Error al extraer URL de YouTube**: Actualiza `yt-dlp` (`pip install -U yt-dlp`). Comprueba que el vídeo/playlist sea público y accesible sin DRM.
+- **Error `Sign in to confirm you're not a bot` en YouTube**: YouTube solicita autenticación con cookies desde IPs de servidor o en playlists grandes. Exporta un `cookies.txt` en formato Netscape, configúralo en `YTDLP_COOKIES_FILE` (en Docker: `/app/backend/data/cookies.txt`, ver [docs/DOCKER.md](DOCKER.md)), usa `PLAYLIST_DOWNLOAD_CONCURRENCY=1` y `YTDLP_SLEEP_INTERVAL=1.5`, y verifica `"yt_dlp_cookies_configured": true` en `GET /api/v1/health`.
 - **Enlace de Apple Music / Deezer no descarga audio**: Por diseño legal y técnico, las plataformas con DRM no permiten descarga directa de audio; MetaStudio las utiliza como proveedores de metadatos, carátulas y previsualizaciones autorizadas.
 - **CORS bloqueado al desplegar por separado**: Añade el dominio del frontend a `CORS_ORIGINS` en `.env` y configura `VITE_API_BASE_URL` en el build del frontend.

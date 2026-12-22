@@ -27,6 +27,8 @@ pnpm-debug.log*
 .env
 .env.local
 .env.*.local
+cookies.txt
+*cookies*.txt
 
 # Runtime / Session / Temporary Data
 backend/data/

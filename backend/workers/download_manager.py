@@ -15,7 +15,11 @@ from backend.schemas.api import DownloadJobResponse
 from backend.services.artwork.artwork_service import fetch_selected_artwork_bytes
 from backend.services.audio.id3_service import read_original_id3_metadata, write_strict_id3_v23
 from backend.services.classification.classifier import classify_track
-from backend.services.downloader.ytdlp_service import DownloadServiceError, ytdlp_service
+from backend.services.downloader.ytdlp_service import (
+    DownloadServiceError,
+    YouTubeAuthRequiredError,
+    ytdlp_service,
+)
 from backend.services.storage.store import session_store
 from backend.services.track_processor import track_processor
 from backend.utils.filename import build_mp3_filename, deduplicate_filename
@@ -158,10 +162,13 @@ class DownloadManager:
         exports_dir = session_store.get_session_dir(session.session_id) / "exports"
         exports_dir.mkdir(parents=True, exist_ok=True)
         loop = asyncio.get_running_loop()
+        consecutive_auth_errors = 0
+        auth_aborted = False
 
         async def _worker(track_id: str) -> None:
+            nonlocal consecutive_auth_errors, auth_aborted
             async with semaphore:
-                if job.cancelled:
+                if job.cancelled or auth_aborted:
                     return
                 track = session.get_track(track_id)
                 if not track:
@@ -185,6 +192,7 @@ class DownloadManager:
                         name_lock=name_lock,
                         loop=loop,
                     )
+                    consecutive_auth_errors = 0
                     job.completed_tracks += 1
                     job.files.append(
                         {
@@ -193,12 +201,29 @@ class DownloadManager:
                             "download_url": f"/api/v1/sessions/{session.session_id}/tracks/{track.id}/file",
                         }
                     )
+                except YouTubeAuthRequiredError as exc:
+                    logger.warning("Track %s blocked by YouTube auth requirement: %s", track.id, exc)
+                    track.status = TrackStatus.ERROR
+                    track.error_message = str(exc)
+                    track.download_progress = 0.0
+                    job.failed_tracks += 1
+                    consecutive_auth_errors += 1
+                    job.errors.append(
+                        {
+                            "track_id": track.id,
+                            "title": track.title,
+                            "error": str(exc),
+                        }
+                    )
+                    if job.job_type == "playlist" and consecutive_auth_errors >= 3:
+                        auth_aborted = True
                 except Exception as exc:
                     logger.warning("Track %s export failed: %s", track.id, exc)
                     track.status = TrackStatus.ERROR
                     track.error_message = str(exc)
                     track.download_progress = 0.0
                     job.failed_tracks += 1
+                    consecutive_auth_errors = 0
                     job.errors.append(
                         {
                             "track_id": track.id,
@@ -216,6 +241,21 @@ class DownloadManager:
             job.status = "cancelled"
             self._notify(job)
             return
+
+        if auth_aborted:
+            remaining = max(0, len(job.track_ids) - job.completed_tracks - job.failed_tracks)
+            if remaining > 0:
+                job.errors.append(
+                    {
+                        "track_id": "auth-abort",
+                        "title": "Descarga detenida por verificación de YouTube",
+                        "error": (
+                            f"Se detuvieron las {remaining} canciones restantes tras 3 bloqueos "
+                            "consecutivos de YouTube. Configura YTDLP_COOKIES_FILE con un archivo "
+                            "cookies.txt válido y vuelve a intentarlo."
+                        ),
+                    }
+                )
 
         # Package ZIP for playlist jobs when at least one MP3 succeeded
         if job.job_type == "playlist" and job.completed_tracks > 0:

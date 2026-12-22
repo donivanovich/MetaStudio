@@ -168,9 +168,12 @@ export function SourcesArtworkColumn({
         </div>
 
         <input
+          id="custom-artwork-upload"
+          name="customArtwork"
           ref={fileInputRef}
           type="file"
           accept="image/jpeg,image/png,image/webp"
+          aria-label="Subir carátula personalizada"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];

@@ -130,5 +130,6 @@ export interface HealthResponse {
     error: string | null;
   };
   yt_dlp_version: string;
+  yt_dlp_cookies_configured?: boolean;
   providers: Record<string, boolean>;
 }

@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     temp_storage_dir: str = Field(default="backend/tmp")
     data_storage_dir: str = Field(default="backend/data")
     playlist_download_concurrency: int = Field(default=2, ge=1, le=5)
+    ytdlp_cookies_file: str = Field(default="")
+    ytdlp_sleep_interval: float = Field(default=1.5, ge=0.0, le=30.0)
     max_artwork_upload_mb: int = Field(default=10, ge=1, le=25)
     rate_limit_per_minute: int = Field(default=60, ge=10, le=600)
 
@@ -69,6 +71,16 @@ class Settings(BaseSettings):
     @property
     def max_artwork_upload_bytes(self) -> int:
         return self.max_artwork_upload_mb * 1024 * 1024
+
+    @property
+    def ytdlp_cookies_path(self) -> Path | None:
+        raw = self.ytdlp_cookies_file.strip()
+        if not raw:
+            return None
+        path = Path(raw)
+        if not path.is_absolute():
+            path = REPO_ROOT / path
+        return path if path.is_file() else None
 
 
 @lru_cache(maxsize=1)

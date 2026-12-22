@@ -433,3 +433,14 @@ Fase 11 implementada, verificada en contenedores vivos y lista en `main`.
 - **Metadatos sociales (`frontend/index.html`)**: Actualizados `og:url`, `canonical`, `og:image` y `twitter:image` al dominio real `https://metastudio.donivanovich.dev`.
 - **CI/CD independiente**: Separado `.github/workflows/security-audit.yml` (`npm audit`, `pip-audit`, `shellcheck`, higiene de secretos) de `.github/workflows/ci.yml` y actualizado `.github/workflows/cd-raspberry-pi.yml` para despliegue mediante `docker compose -f docker-compose.prod.yml pull` + `up -d` desde GHCR ARM64 con verificación de `healthy`, `/healthz`, `/api/v1/health`, digest de imagen y rollback automático.
 - **Documentación integral**: Actualizados `README.md`, `docs/DOCKER.md`, `docs/ARCHITECTURE.md` (incluyendo inventario completo de endpoints `/api/v1/*`), `docs/SETUP.md`, `.env.example` y `docs/IMPLEMENTATION_STATUS.md` reflejando `/opt/docker/apps/MetaStudio`, Cloudflare Tunnel, healthchecks, logs, diagnóstico, actualizaciones sin `down -v` y backups de `metastudio_data`.
+
+---
+
+## 2026-12-22 — Fase 19: Autenticación oficial con `cookies.txt` para `yt-dlp`, corte seguro de playlists y atributos `id`/`name` en formularios
+
+### Implementación
+- **Backend (`yt-dlp` oficial con cookies y pausas)**: Añadidas variables `YTDLP_COOKIES_FILE` y `YTDLP_SLEEP_INTERVAL` en `backend/config/settings.py`, `.env.example`, `docker-compose.yml` y `docker-compose.prod.yml`. Conectada la opción oficial `cookiefile` y `sleep_interval` en `backend/services/downloader/ytdlp_service.py`, junto con el error específico `YouTubeAuthRequiredError` y mensaje claro en español cuando YouTube devuelve *"Sign in to confirm you're not a bot"*.
+- **Protección de colas grandes (`backend/workers/download_manager.py`)**: Si 3 canciones consecutivas de una playlist fallan por `YouTubeAuthRequiredError`, la descarga se detiene de forma limpia y añade un aviso resumen para evitar saturar YouTube con cientos de intentos fallidos.
+- **Diagnóstico seguro (`backend/main.py`)**: Añadido indicador booleano `yt_dlp_cookies_configured` en `GET /api/v1/health` (sin exponer rutas ni contenido de cookies) y bloqueados `cookies.txt` / `*cookies*.txt` en `.gitignore` y `.dockerignore`.
+- **Frontend (accesibilidad y Chrome DevTools Issues)**: Añadidos atributos `id` y `name` a todos los controles de formulario (`HeaderBar.tsx`, `MetadataEditorColumn.tsx`, `PlayerColumn.tsx`, `SourcesArtworkColumn.tsx`) y tipado `yt_dlp_cookies_configured?: boolean` en `frontend/src/types/music.ts`.
+- **Tests y documentación**: Añadidas 3 pruebas en `backend/tests/test_phase7_8_export_and_playlist.py` y guía paso a paso para Raspberry Pi 5 en `docs/DOCKER.md` y `docs/SETUP.md`.

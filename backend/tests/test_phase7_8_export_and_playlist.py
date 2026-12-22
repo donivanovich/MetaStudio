@@ -11,12 +11,17 @@ import pytest
 from mutagen.id3 import COMM, ID3, TCON, TDRC, TLAN, TRCK, TXXX
 from PIL import Image
 
+from backend.config.settings import Settings
 from backend.main import create_app
 from backend.services.audio.id3_service import write_strict_id3_v23
 from backend.services.downloader.ytdlp_service import (
     DownloadServiceError,
     ExtractedEntry,
     ExtractionSummary,
+    YouTubeAuthRequiredError,
+    YtDlpService,
+    _format_ytdlp_error,
+    _is_youtube_auth_error,
 )
 from backend.utils.filename import build_mp3_filename, deduplicate_filename
 
@@ -214,3 +219,132 @@ async def test_playlist_batch_download_error_isolation_and_zip_export():
                 assert {k.split(":")[0] for k in dakiti_tags.keys()} == {"TIT2", "TPE1", "TALB", "APIC"}
                 assert dakiti_tags["TALB"].text == ["Dakiti"]
                 assert dakiti_tags["TPE1"].text == ["Bad Bunny, Jhay Cortez"]
+
+
+def test_youtube_auth_error_detection_and_formatting():
+    raw_exc = RuntimeError(
+        "ERROR: [youtube] DlFXDl_ROAM: Sign in to confirm you're not a bot. "
+        "Use --cookies-from-browser or --cookies for the authentication."
+    )
+    assert _is_youtube_auth_error(raw_exc) is True
+
+    formatted = _format_ytdlp_error("Error descargando el audio", raw_exc)
+    assert isinstance(formatted, YouTubeAuthRequiredError)
+    assert "YTDLP_COOKIES_FILE" in str(formatted)
+
+    other_exc = RuntimeError("Video unavailable")
+    assert _is_youtube_auth_error(other_exc) is False
+    formatted_other = _format_ytdlp_error("Error descargando el audio", other_exc)
+    assert isinstance(formatted_other, DownloadServiceError)
+    assert not isinstance(formatted_other, YouTubeAuthRequiredError)
+
+
+def test_ytdlp_apply_auth_opts_uses_existing_cookiefile(tmp_path: Path):
+    cookie_file = tmp_path / "cookies.txt"
+    cookie_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+
+    with patch(
+        "backend.services.downloader.ytdlp_service.get_settings",
+        return_value=Settings(ytdlp_cookies_file=str(cookie_file)),
+    ):
+        opts: dict[str, object] = {}
+        YtDlpService._apply_auth_opts(opts)
+        assert opts["cookiefile"] == str(cookie_file)
+
+    with patch(
+        "backend.services.downloader.ytdlp_service.get_settings",
+        return_value=Settings(ytdlp_cookies_file=str(tmp_path / "missing.txt")),
+    ):
+        opts_missing: dict[str, object] = {}
+        YtDlpService._apply_auth_opts(opts_missing)
+        assert "cookiefile" not in opts_missing
+
+
+@pytest.mark.asyncio
+async def test_playlist_aborts_after_consecutive_youtube_auth_errors():
+    app = create_app()
+    entries = [
+        ExtractedEntry(
+            source_id=f"vid_{i}",
+            url=f"https://www.youtube.com/watch?v=vid_{i}",
+            title=f"Track {i}",
+            raw_title=f"Artist - Track {i}",
+            artists=["Artist"],
+            album="Album",
+            duration_seconds=180,
+            extractor="Youtube",
+        )
+        for i in range(6)
+    ]
+    summary = ExtractionSummary(
+        source_url="https://music.youtube.com/playlist?list=PL_BOT_BLOCK",
+        is_playlist=True,
+        playlist_title="Blocked Playlist",
+        entries=entries,
+    )
+
+    attempts = 0
+
+    def fake_details(url: str) -> ExtractedEntry:
+        return next(e for e in entries if e.url == url)
+
+    def fake_download(url: str, output_dir: Path, file_stem: str, progress_cb=None) -> Path:
+        nonlocal attempts
+        attempts += 1
+        raise YouTubeAuthRequiredError("YouTube requiere cookies.")
+
+    with (
+        patch("backend.api.sessions.validate_url") as mock_val,
+        patch(
+            "backend.workers.download_manager.get_settings",
+            return_value=Settings(playlist_download_concurrency=1),
+        ),
+        patch(
+            "backend.services.downloader.ytdlp_service.ytdlp_service.extract_url",
+            return_value=summary,
+        ),
+        patch(
+            "backend.services.downloader.ytdlp_service.ytdlp_service.extract_track_details",
+            side_effect=fake_details,
+        ),
+        patch(
+            "backend.services.downloader.ytdlp_service.ytdlp_service.download_audio_mp3",
+            side_effect=fake_download,
+        ),
+        patch(
+            "backend.services.metadata.aggregator.search_all_metadata_providers",
+            return_value=([], {}, {}),
+        ),
+    ):
+        from backend.utils.url_validator import validate_url
+
+        mock_val.side_effect = lambda u: validate_url(u, resolve_dns=False)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            an = await client.post(
+                "/api/v1/analyze",
+                json={"url": "https://music.youtube.com/playlist?list=PL_BOT_BLOCK"},
+            )
+            assert an.status_code == 200
+            sid = an.json()["session_id"]
+
+            start = await client.post(f"/api/v1/sessions/{sid}/download-playlist")
+            assert start.status_code == 200
+            job_id = start.json()["job_id"]
+
+            final_job = None
+            for _ in range(50):
+                st = await client.get(f"/api/v1/jobs/{job_id}")
+                final_job = st.json()
+                if final_job["status"] in {"completed", "failed", "cancelled"}:
+                    break
+                await asyncio.sleep(0.05)
+
+            assert final_job is not None
+            assert final_job["status"] == "failed"
+            assert attempts == 3
+            assert final_job["failed_tracks"] == 3
+            assert final_job["pending_tracks"] == 3
+            assert any(err["track_id"] == "auth-abort" for err in final_job["errors"])

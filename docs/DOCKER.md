@@ -143,6 +143,7 @@ Respuesta esperada de `/api/v1/health`:
   "status": "ok",
   "ffmpeg": { "available": true, "source": "system_path", "version": "...", "error": null },
   "yt_dlp_version": "...",
+  "yt_dlp_cookies_configured": false,
   "providers": { "musicbrainz": true, "deezer": true, "itunes": true, "discogs": false }
 }
 ```
@@ -177,6 +178,42 @@ docker compose -f docker-compose.prod.yml exec frontend nginx -t
 # Ver uso de CPU y memoria en la Raspberry Pi 5
 docker stats --no-stream
 ```
+
+### Autenticación oficial de `yt-dlp` con `cookies.txt` (YouTube *"Sign in to confirm you're not a bot"*)
+
+Cuando YouTube recibe descargas de playlists grandes desde un servidor sin sesión de navegador (como una Raspberry Pi 5), solicita autenticación oficial mediante cookies (`Use --cookies-from-browser or --cookies`). MetaStudio soporta la opción oficial `cookiefile` de `yt-dlp` mediante `YTDLP_COOKIES_FILE`, sin almacenar nunca cookies en Git ni en las imágenes Docker:
+
+1. **Exporta tus cookies en formato Netscape (`cookies.txt`)** desde una ventana privada/incógnito en la que hayas iniciado sesión en `youtube.com` / `music.youtube.com` (siguiendo la guía oficial de `yt-dlp`: *Exporting YouTube cookies*, y cierra la pestaña inmediatamente tras exportar para evitar que YouTube rote la sesión).
+2. **Sube `cookies.txt` de forma segura a la Raspberry Pi** y cópialo dentro del volumen persistente `metastudio_data` (con permisos legibles para el usuario no-root `appuser`, UID `1000`):
+
+```bash
+# Desde tu PC (PowerShell o terminal), copia el archivo a /tmp en la Raspberry Pi
+scp cookies.txt <usuario>@<ip-raspberry>:/tmp/cookies.txt
+
+# En la Raspberry Pi 5:
+cd /opt/docker/apps/MetaStudio
+chmod 644 /tmp/cookies.txt
+docker compose -f docker-compose.prod.yml cp /tmp/cookies.txt backend:/app/backend/data/cookies.txt
+rm -f /tmp/cookies.txt
+```
+
+3. **Configura `.env`** en `/opt/docker/apps/MetaStudio/.env` (para playlists largas de 200+ canciones, es recomendable usar concurrencia `1` y pausa entre pistas):
+
+```env
+YTDLP_COOKIES_FILE=/app/backend/data/cookies.txt
+YTDLP_SLEEP_INTERVAL=1.5
+PLAYLIST_DOWNLOAD_CONCURRENCY=1
+```
+
+4. **Recrea únicamente el backend** (sin tocar volúmenes) y verifica que `/api/v1/health` devuelve `"yt_dlp_cookies_configured": true`:
+
+```bash
+cd /opt/docker/apps/MetaStudio
+docker compose -f docker-compose.prod.yml up -d backend
+curl -fsS http://127.0.0.1:3200/api/v1/health
+```
+
+> **Seguridad:** `.gitignore` y `.dockerignore` bloquean cualquier archivo `*cookies*.txt`. Guarda `cookies.txt` únicamente dentro del volumen `metastudio_data` en el servidor y renuévalo si YouTube caduca la sesión.
 
 ---
 
